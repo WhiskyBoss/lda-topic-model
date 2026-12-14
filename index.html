@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LDA 主題模型 · LDA Topic Model</title>
+<style>
+:root{--bg:#0e1020;--panel:#191c33;--panel2:#202442;--ink:#eef0ff;--mut:#a7abd0;--acc:#ffb454;--acc2:#7c8cff;--line:#32365e;--good:#5ee0a0}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(900px 500px at 85% -10%,#2b2f63,transparent),var(--bg);color:var(--ink);line-height:1.55}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 40px}
+header h1{font-size:clamp(26px,5vw,42px);margin:.1em 0}.sub{color:var(--mut);max-width:760px}
+.badge{display:inline-block;background:#2a2e57;border:1px solid var(--line);border-radius:999px;padding:2px 12px;font-size:13px;color:var(--acc)}
+.grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:18px}
+@media(min-width:860px){.grid{grid-template-columns:330px 1fr}}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.card h2{font-size:18px;margin:.1em 0 .6em}.card h3{font-size:15px;margin:1em 0 .4em;color:var(--acc)}
+label{display:block;font-size:14px;color:var(--mut);margin-top:12px}label b{color:var(--ink);float:right}
+input[type=range]{width:100%;accent-color:var(--acc)}select,textarea{width:100%;background:#12142a;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px;font:inherit}
+textarea{min-height:130px;font-size:13px}
+button{background:var(--acc);color:#241703;border:0;border-radius:10px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer;margin:6px 6px 0 0}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}button:disabled{opacity:.45;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.stat{background:#12142a;border:1px solid var(--line);border-radius:12px;padding:10px}.stat .v{font-size:20px;font-weight:800;color:var(--acc)}.stat .k{font-size:12px;color:var(--mut)}
+.topics{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.topic{background:#12142a;border:1px solid var(--line);border-top:4px solid var(--c,#888);border-radius:12px;padding:12px}
+.topic h4{margin:0 0 8px}.word{display:flex;align-items:center;gap:8px;font-size:14px;margin:3px 0}
+.word .bar{flex:1;height:8px;background:#262a4d;border-radius:99px;overflow:hidden}.word .fill{height:100%;background:var(--c)}
+.word .p{color:var(--mut);font-size:12px;width:44px;text-align:right}
+.doc{border-bottom:1px solid var(--line);padding:9px 0}.doc .txt{font-size:13px;color:var(--mut)}
+.stack{display:flex;height:14px;border-radius:7px;overflow:hidden;margin-top:5px;background:#262a4d}.stack div{height:100%}
+canvas{width:100%;height:180px;display:block;background:#12142a;border:1px solid var(--line);border-radius:12px}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--mut)}.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+code{background:#12142a;padding:1px 6px;border-radius:6px;color:var(--acc)}
+.note{font-size:13px;color:var(--mut)}footer{margin-top:26px;color:var(--mut);font-size:13px;border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<span class="badge">摺疊 Gibbs 採樣 · Collapsed Gibbs Sampling</span>
+<h1>🧩 LDA 主題模型</h1>
+<p class="sub">Latent Dirichlet Allocation 假設每篇文件是少數主題的混合、每個主題是詞彙的分布。這裡用<strong>摺疊 Gibbs 採樣</strong>把 θ、φ 積分消去，只對每個詞的主題指派 z 採樣，即時看主題詞彙與文件主題分布如何從隨機中浮現。</p>
+</header>
+
+<div class="grid">
+<section class="card">
+<h2>⚙️ 模型設定</h2>
+<label>主題數 K <b id="kVal">4</b></label>
+<input type="range" id="k" min="2" max="8" step="1" value="4">
+<label>α（文件–主題先驗）<b id="alphaVal">0.50</b></label>
+<input type="range" id="alpha" min="0.05" max="2" step="0.05" value="0.5">
+<label>β（主題–詞彙先驗）<b id="betaVal">0.10</b></label>
+<input type="range" id="beta" min="0.01" max="1" step="0.01" value="0.1">
+<label>每輪迭代（sweeps）<b id="iterVal">60</b></label>
+<input type="range" id="iters" min="5" max="300" step="5" value="60">
+<label>隨機種子</label>
+<select id="seed"><option value="42">42</option><option value="7">7</option><option value="123">123</option><option value="2024">2024</option></select>
+<div class="row">
+<button id="runBtn">▶ 執行採樣</button>
+<button id="stepBtn" class="ghost">單步 sweep</button>
+<button id="resetBtn" class="ghost">重新初始化</button>
+</div>
+<h3>📄 語料（範例 · 示意）</h3>
+<p class="note">內建語料為教學示意範例：一行一篇文件，詞以空白分隔。可貼上自己的文字（中文請先分詞並以空白分隔）再按「套用語料」。</p>
+<textarea id="corpus" aria-label="語料"></textarea>
+<div class="row"><button id="applyBtn" class="ghost">套用語料</button><button id="demoBtn" class="ghost">還原範例語料</button></div>
+<h3>📐 摺疊條件分布</h3>
+<p class="note">移除當前詞後，主題指派的後驗為<br>
+<code>p(z=k|z₋ᵢ,w) ∝ (n_dk+α)·(n_kw+β)/(n_k+Vβ)</code><br>
+n_dk：文件 d 中主題 k 的詞數；n_kw：主題 k 中詞 w 的次數；n_k：主題 k 總詞數；V：詞彙表大小。難點在於每次重採樣都要正確地先扣掉、再加回這三組計數。</p>
+</section>
+
+<div>
+<section class="card">
+<h2>📊 採樣狀態</h2>
+<div class="stats">
+<div class="stat"><div class="v" id="stSweep">0</div><div class="k">已完成 sweeps</div></div>
+<div class="stat"><div class="v" id="stDocs">–</div><div class="k">文件數</div></div>
+<div class="stat"><div class="v" id="stVocab">–</div><div class="k">詞彙表 V</div></div>
+<div class="stat"><div class="v" id="stTokens">–</div><div class="k">總詞數 N</div></div>
+<div class="stat"><div class="v" id="stPpl">–</div><div class="k">訓練困惑度 perplexity</div></div>
+</div>
+<h3>困惑度隨迭代下降（教學示意：以點估計 θ、φ 計算）</h3>
+<canvas id="chart" width="800" height="360"></canvas>
+</section>
+
+<section class="card" style="margin-top:16px">
+<h2>🏷️ 主題詞彙 φ（每主題 Top 8）</h2>
+<div class="topics" id="topics"></div>
+</section>
+
+<section class="card" style="margin-top:16px">
+<h2>📚 文件主題分布 θ</h2>
+<div class="legend" id="legend"></div>
+<div id="docs"></div>
+</section>
+</div>
+</div>
+
+<footer>
+<p><strong>免責聲明：</strong>本網站為非營利教育用途之教學模型，所有語料為示意範例，推論結果僅供學習 LDA 與 Gibbs 採樣原理，不構成任何研究、商業或決策建議。困惑度以後驗點估計計算，為教學近似。</p>
+<p>LDA Topic Model — collapsed Gibbs sampling, implemented from scratch in your browser. No data leaves this page.</p>
+</footer>
+</div>
+
+<script>
+"use strict";
+/* ---------- seeded RNG (mulberry32) ---------- */
+function createRng(seed){let a=(seed>>>0)||1;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+
+/* ---------- tokenization / corpus ---------- */
+function tokenize(text){
+  return String(text).toLowerCase().split(/[\s,，。、;；:：!！?？「」『』()（）\[\]{}"'’“”\/\\|·…—-]+/)
+    .map(s=>s.trim()).filter(s=>s.length>0);
+}
+function buildCorpus(docs){
+  const vocab=[],index=new Map(),tokenDocs=[];
+  for(const doc of docs){
+    const toks=Array.isArray(doc)?doc.slice():tokenize(doc);
+    const ids=[];
+    for(const t of toks){ if(!index.has(t)){index.set(t,vocab.length);vocab.push(t);} ids.push(index.get(t)); }
+    if(ids.length) tokenDocs.push(ids);
+  }
+  return {vocab,docs:tokenDocs};
+}
+
+/* ---------- LDA model with collapsed Gibbs counts ---------- */
+function createModel(docs,K,alpha,beta,seed){
+  const {vocab,docs:tokenDocs}=buildCorpus(docs);
+  const D=tokenDocs.length,V=vocab.length;
+  const rng=createRng(seed==null?42:seed);
+  const ndk=Array.from({length:D},()=>new Array(K).fill(0));
+  const nkw=Array.from({length:K},()=>new Array(V).fill(0));
+  const nk=new Array(K).fill(0);
+  const z=tokenDocs.map(doc=>doc.map(()=>0));
+  let N=0;
+  for(let d=0;d<D;d++)for(let i=0;i<tokenDocs[d].length;i++){
+    const k=Math.min(K-1,Math.floor(rng()*K)),w=tokenDocs[d][i];
+    z[d][i]=k;ndk[d][k]++;nkw[k][w]++;nk[k]++;N++;
+  }
+  return {K,alpha,beta,vocab,docs:tokenDocs,z,ndk,nkw,nk,D,V,N,rng,sweeps:0,history:[]};
+}
+/* conditional probs for token (d,i) with its current assignment REMOVED */
+function conditionalProbs(model,d,i){
+  const {K,alpha,beta,V}=model,w=model.docs[d][i],cur=model.z[d][i];
+  const p=new Array(K);let sum=0;
+  for(let k=0;k<K;k++){
+    const ndk=model.ndk[d][k]-(k===cur?1:0);
+    const nkw=model.nkw[k][w]-(k===cur?1:0);
+    const nk=model.nk[k]-(k===cur?1:0);
+    p[k]=(ndk+alpha)*(nkw+beta)/(nk+V*beta);sum+=p[k];
+  }
+  for(let k=0;k<K;k++)p[k]/=sum;
+  return p;
+}
+function gibbsSweep(model){
+  const {K,alpha,beta,V,D,rng}=model;
+  for(let d=0;d<D;d++){
+    const doc=model.docs[d];
+    for(let i=0;i<doc.length;i++){
+      const w=doc[i],old=model.z[d][i];
+      model.ndk[d][old]--;model.nkw[old][w]--;model.nk[old]--;
+      let sum=0;const p=new Array(K);
+      for(let k=0;k<K;k++){p[k]=(model.ndk[d][k]+alpha)*(model.nkw[k][w]+beta)/(model.nk[k]+V*beta);sum+=p[k];}
+      let r=rng()*sum,nz=K-1;
+      for(let k=0;k<K;k++){r-=p[k];if(r<=0){nz=k;break;}}
+      model.z[d][i]=nz;model.ndk[d][nz]++;model.nkw[nz][w]++;model.nk[nz]++;
+    }
+  }
+  model.sweeps++;
+  return model;
+}
+function runGibbs(model,sweeps,onSweep){
+  for(let s=0;s<sweeps;s++){gibbsSweep(model);if(onSweep)onSweep(model);}
+  return model;
+}
+function thetaOf(model,d){
+  const denom=model.docs[d].length+model.K*model.alpha;
+  return model.ndk[d].map(c=>(c+model.alpha)/denom);
+}
+function phiOf(model,k){
+  const denom=model.nk[k]+model.V*model.beta;
+  return model.nkw[k].map(c=>(c+model.beta)/denom);
+}
+function topicWords(model,topN){
+  topN=topN||8;const out=[];
+  for(let k=0;k<model.K;k++){
+    const phi=phiOf(model,k);
+    const idx=phi.map((p,w)=>[p,w]).sort((a,b)=>b[0]-a[0]).slice(0,topN);
+    out.push(idx.map(([p,w])=>({word:model.vocab[w],prob:p,count:model.nkw[k][w]})));
+  }
+  return out;
+}
+function docTopics(model){return model.docs.map((_,d)=>thetaOf(model,d));}
+function perplexity(model){
+  const phis=[];for(let k=0;k<model.K;k++)phis.push(phiOf(model,k));
+  let ll=0;
+  for(let d=0;d<model.D;d++){
+    const th=thetaOf(model,d);
+    for(const w of model.docs[d]){
+      let pw=0;for(let k=0;k<model.K;k++)pw+=th[k]*phis[k][w];
+      ll+=Math.log(Math.max(pw,1e-300));
+    }
+  }
+  return Math.exp(-ll/model.N);
+}
+function logLikelihood(model){return -Math.log(perplexity(model))*model.N;}
+
+/* ---------- demo corpus (示意範例: 4 planted themes) ---------- */
+const DEMO_DOCS=[
+ "球員 比賽 進球 球隊 教練 聯賽 球員 勝利 比賽 射門",
+ "教練 球隊 訓練 球員 聯賽 冠軍 比賽 進球 球迷 球場",
+ "聯賽 球員 射門 進球 裁判 比賽 球隊 勝利 訓練 冠軍",
+ "球場 球迷 比賽 球員 進球 教練 球隊 聯賽 射門 勝利",
+ "訓練 球員 體能 教練 比賽 球隊 冠軍 聯賽 進球 球迷",
+ "裁判 比賽 球隊 射門 球員 勝利 聯賽 教練 球場 進球",
+ "晶片 電腦 程式 軟體 資料 演算法 系統 網路 晶片 伺服器",
+ "軟體 程式 開發 資料庫 系統 雲端 網路 演算法 電腦 介面",
+ "人工智慧 模型 資料 演算法 訓練 晶片 電腦 系統 軟體 網路",
+ "手機 晶片 螢幕 電池 系統 軟體 程式 網路 資料 雲端",
+ "網路 安全 系統 伺服器 資料 加密 軟體 電腦 程式 雲端",
+ "演算法 模型 資料 訓練 人工智慧 程式 電腦 晶片 系統 開發",
+ "餐廳 料理 廚師 食材 味道 菜單 餐廳 美食 烹飪 湯頭",
+ "美食 小吃 夜市 味道 食材 料理 餐廳 菜單 廚師 甜點",
+ "廚師 烹飪 食材 新鮮 料理 湯頭 味道 餐廳 菜單 美食",
+ "甜點 咖啡 蛋糕 味道 餐廳 美食 廚師 食材 菜單 料理",
+ "夜市 小吃 攤位 美食 味道 湯頭 食材 料理 餐廳 甜點",
+ "食材 市場 新鮮 廚師 烹飪 料理 美食 味道 菜單 餐廳",
+ "股票 市場 投資 股價 銀行 利率 股票 交易 資金 經濟",
+ "投資 基金 股票 市場 風險 報酬 銀行 資金 交易 股價",
+ "銀行 利率 貸款 經濟 市場 資金 投資 股票 交易 匯率",
+ "股價 上漲 股票 市場 交易 投資者 資金 基金 投資 風險",
+ "經濟 成長 通膨 利率 銀行 市場 投資 資金 匯率 股票",
+ "匯率 貨幣 銀行 經濟 交易 市場 資金 投資 利率 風險"
+];
+const COLORS=["#ffb454","#7c8cff","#5ee0a0","#ff7ca8","#4fd1e0","#c792ff","#ffe066","#ff8a5c"];
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const state={model:null,docs:DEMO_DOCS.slice(),running:false};
+function params(){return{K:+$("k").value,alpha:+$("alpha").value,beta:+$("beta").value,seed:+$("seed").value};}
+function initModel(){
+  const p=params();
+  state.model=createModel(state.docs,p.K,p.alpha,p.beta,p.seed);
+  state.model.history=[perplexity(state.model)];
+  render();
+}
+function render(){
+  const m=state.model;if(!m)return;
+  $("stSweep").textContent=m.sweeps;$("stDocs").textContent=m.D;
+  $("stVocab").textContent=m.V;$("stTokens").textContent=m.N;
+  $("stPpl").textContent=perplexity(m).toFixed(1);
+  const tw=topicWords(m,8);
+  $("topics").innerHTML=tw.map((words,k)=>
+    `<div class="topic" style="--c:${COLORS[k%COLORS.length]}"><h4><span class="dot" style="background:${COLORS[k%COLORS.length]}"></span>主題 ${k+1}（${m.nk[k]} 詞）</h4>`+
+    words.map(w=>`<div class="word"><span>${w.word}</span><span class="bar"><span class="fill" style="display:block;width:${Math.min(100,w.prob*400)}%"></span></span><span class="p">${(w.prob*100).toFixed(1)}%</span></div>`).join("")+"</div>"
+  ).join("");
+  $("legend").innerHTML=tw.map((_,k)=>`<span><span class="dot" style="background:${COLORS[k%COLORS.length]}"></span>主題 ${k+1}</span>`).join("");
+  const thetas=docTopics(m);
+  $("docs").innerHTML=m.docs.map((doc,d)=>{
+    const txt=doc.map(w=>m.vocab[w]).join(" ");
+    const stack=thetas[d].map((t,k)=>`<div style="width:${t*100}%;background:${COLORS[k%COLORS.length]}" title="主題 ${k+1}: ${(t*100).toFixed(0)}%"></div>`).join("");
+    const dom=thetas[d].indexOf(Math.max(...thetas[d]));
+    return `<div class="doc"><div class="txt">文件 ${d+1}（主要主題 ${dom+1}）：${txt}</div><div class="stack">${stack}</div></div>`;
+  }).join("");
+  drawChart();
+}
+function drawChart(){
+  const cv=$("chart");if(!cv||!cv.getContext)return;
+  let ctx=null;try{ctx=cv.getContext("2d");}catch(e){}
+  if(!ctx)return;
+  const W=cv.width,H=cv.height,hist=state.model.history;
+  ctx.clearRect(0,0,W,H);
+  if(hist.length<2){ctx.fillStyle="#a7abd0";ctx.font="28px sans-serif";ctx.fillText("執行採樣後顯示困惑度曲線",40,H/2);return;}
+  const mx=Math.max(...hist)*1.05,mn=Math.min(...hist)*0.9;
+  ctx.strokeStyle="#32365e";ctx.beginPath();ctx.moveTo(60,20);ctx.lineTo(60,H-50);ctx.lineTo(W-20,H-50);ctx.stroke();
+  ctx.strokeStyle="#ffb454";ctx.lineWidth=3;ctx.beginPath();
+  hist.forEach((v,i)=>{const x=60+(W-90)*i/(hist.length-1),y=20+(H-80)*(1-(v-mn)/(mx-mn));i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();ctx.lineWidth=1;ctx.fillStyle="#a7abd0";ctx.font="22px sans-serif";
+  ctx.fillText(mx.toFixed(0),5,35);ctx.fillText(mn.toFixed(0),5,H-55);
+  ctx.fillText("sweep →",W-130,H-15);
+}
+function runAnimated(){
+  if(state.running)return;state.running=true;$("runBtn").disabled=true;
+  const total=+$("iters").value;let done=0;
+  const chunk=()=>{
+    const n=Math.min(4,total-done);
+    for(let i=0;i<n;i++){gibbsSweep(state.model);state.model.history.push(perplexity(state.model));}
+    done+=n;render();
+    if(done<total&&typeof requestAnimationFrame==="function")requestAnimationFrame(chunk);
+    else{state.running=false;$("runBtn").disabled=false;}
+  };
+  chunk();
+}
+function bind(){
+  const sync=()=>{$("kVal").textContent=$("k").value;$("alphaVal").textContent=(+$("alpha").value).toFixed(2);
+    $("betaVal").textContent=(+$("beta").value).toFixed(2);$("iterVal").textContent=$("iters").value;};
+  ["k","alpha","beta","iters"].forEach(id=>$(id).addEventListener("input",sync));sync();
+  $("corpus").value=DEMO_DOCS.join("\n");
+  $("runBtn").addEventListener("click",runAnimated);
+  $("stepBtn").addEventListener("click",()=>{gibbsSweep(state.model);state.model.history.push(perplexity(state.model));render();});
+  $("resetBtn").addEventListener("click",initModel);
+  ["k","alpha","beta","seed"].forEach(id=>$(id).addEventListener("change",initModel));
+  $("applyBtn").addEventListener("click",()=>{
+    const lines=$("corpus").value.split("\n").map(s=>s.trim()).filter(Boolean);
+    if(lines.length>=2){state.docs=lines;initModel();}
+  });
+  $("demoBtn").addEventListener("click",()=>{$("corpus").value=DEMO_DOCS.join("\n");state.docs=DEMO_DOCS.slice();initModel();});
+  initModel();
+  runGibbs(state.model,40,()=>state.model.history.push(perplexity(state.model)));
+  render();
+}
+if(document.getElementById("runBtn"))bind();else document.addEventListener("DOMContentLoaded",bind);
+
+window.__app={createRng,tokenize,buildCorpus,createModel,conditionalProbs,gibbsSweep,runGibbs,
+  thetaOf,phiOf,topicWords,docTopics,perplexity,logLikelihood,DEMO_DOCS,state};
+</script>
+</body>
+</html>
